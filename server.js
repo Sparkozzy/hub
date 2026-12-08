@@ -873,6 +873,7 @@ async function proxyToAdminDbBackend(req, res, backendPath) {
         'Content-Type': 'application/json',
         'X-User-Email': req.session.user.email || '',
         'X-Internal-Secret': INTERNAL_API_SECRET,
+        'X-Is-Super-Admin': 'true',
       },
       signal: AbortSignal.timeout(15000),
     });
