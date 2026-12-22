@@ -670,6 +670,11 @@
           alert(`O arquivo "${file.name}" excede o limite de 4MB.`);
           return;
         }
+        const totalSize = attachedFiles.reduce((acc, f) => acc + (f.size || 0), 0) + file.size;
+        if (totalSize > 20 * 1024 * 1024) {
+          alert('O tamanho total dos anexos excede 20MB.');
+          return;
+        }
         const reader = new FileReader();
         reader.onload = () => {
           attachedFiles.push({
@@ -901,13 +906,27 @@
       };
 
       setValidatingState(true);
+    async function safeParseJson(res) {
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        return await res.json();
+      }
+      if (res.status === 413) {
+        return { error: 'Os anexos excedem o limite máximo permitido pelo servidor (tente imagens menores).' };
+      }
+      if (res.status === 502 || res.status === 504) {
+        return { error: `Servidor temporariamente indisponível (HTTP ${res.status}). Tente novamente em instantes.` };
+      }
+      return { error: `Resposta inesperada do servidor (HTTP ${res.status}). Tente novamente.` };
+    }
+
       try {
         const valRes = await fetch('/api/feedback/validate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        const valData = await valRes.json();
+        const valData = await safeParseJson(valRes);
         if (!valRes.ok) {
           throw new Error(valData.error || 'Falha na validação.');
         }
@@ -930,7 +949,7 @@
             ai_validation_feedback: valData,
           }),
         });
-        const subData = await subRes.json();
+        const subData = await safeParseJson(subRes);
         if (!subRes.ok) {
           throw new Error(subData.error || 'Erro ao salvar feedback.');
         }
