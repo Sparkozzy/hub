@@ -200,8 +200,8 @@ app.set('trust proxy', 1);
 
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors());
-app.use('/api/feedback', express.json({ limit: '15mb' }));
-app.use(express.json({ limit: '10kb' }));
+app.use('/api/feedback', express.json({ limit: '30mb' }));
+app.use(express.json({ limit: '2mb' }));
 
 // Sessão segura
 app.use(session({
@@ -232,7 +232,7 @@ const loginLimiter = rateLimit({
 // ============================================================
 function requireAuth(req, res, next) {
   if (req.session?.user) return next();
-  const publicPaths = ['/', '/health', '/favicon.ico', '/favicon.svg', '/api/', '/redefinir-senha', '/dev-login', '/dev-client-login', '/hub', '/dashboard', '/disparo', '/checkup', '/projetos', '/cliente', '/feedback', '/prompt-ops', '/dashboard-style.css', '/dashboard-app.js', '/mindflow-core.css'];
+  const publicPaths = ['/', '/health', '/favicon.ico', '/favicon.svg', '/api/', '/redefinir-senha', '/dev-login', '/dev-client-login', '/hub', '/dashboard', '/disparo', '/checkup', '/projetos', '/cliente', '/feedback', '/prompt-ops', '/dashboard-style.css', '/dashboard-app.js', '/mindflow-core.css', '/mindflow-dock.js'];
   if (publicPaths.some(p => req.path === p || req.path.startsWith('/api/'))) return next();
   if (/\.(html|css|js)$/.test(req.path)) return res.redirect('/');
   res.status(401).json({ error: 'Unauthorized' });
@@ -3501,6 +3501,32 @@ app.get('/api/platforms', (req, res) => {
 // ============================================================
 // START
 // ============================================================
+// Error handler global JSON para evitar respostas HTML (<!DOCTYPE) em rotas de API
+app.use((err, req, res, next) => {
+  const isApi = req.path.startsWith('/api/') || req.path.startsWith('/etl/') || req.path.startsWith('/webhook');
+  if (err && err.type === 'entity.too.large') {
+    if (isApi) {
+      return res.status(413).json({
+        error: 'O tamanho total dos dados/anexos excede o limite permitido pelo servidor.',
+      });
+    }
+    return res.status(413).send('Payload too large');
+  }
+  if (err && err.type === 'entity.parse.failed') {
+    if (isApi) {
+      return res.status(400).json({ error: 'JSON inválido enviado na requisição.' });
+    }
+    return res.status(400).send('Invalid JSON');
+  }
+  if (err) {
+    console.error('[Express Error]', req.method, req.path, err.message);
+    if (isApi && !res.headersSent) {
+      return res.status(err.status || 500).json({ error: 'Erro interno no servidor.' });
+    }
+  }
+  return next(err);
+});
+
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`MindFlow Hub rodando em http://0.0.0.0:${PORT} [${IS_PRODUCTION ? 'PRODUÇÃO' : 'desenvolvimento'}]`);
 });
