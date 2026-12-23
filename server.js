@@ -1171,14 +1171,56 @@ app.post('/api/login', loginLimiter, async (req, res) => {
     return res.status(400).json({ error: 'E-mail e senha são obrigatórios.' });
   }
 
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: username.toLowerCase().trim(),
-    password: password,
-  });
+  const emailNormalized = username.toLowerCase().trim();
+  let data = null;
+  let error = null;
 
-  if (error || !data?.user) {
+  try {
+    const authResp = await supabase.auth.signInWithPassword({
+      email: emailNormalized,
+      password: password,
+    });
+    data = authResp.data;
+    error = authResp.error;
+  } catch (err) {
+    console.error('[Login] Falha de rede/timeout no Supabase Auth:', err?.name, err?.message);
+    return res.status(503).json({
+      error: 'Serviço de autenticação temporariamente instável. Tente novamente em instantes.',
+    });
+  }
+
+  if (error) {
+    const errMsg = String(error.message || '').toLowerCase();
+    const errCode = String(error.code || '').toLowerCase();
+    const errStatus = Number(error.status || 0);
+    const isAuthRejection =
+      errCode === 'invalid_credentials' ||
+      errCode === 'email_not_confirmed' ||
+      errMsg.includes('invalid login credentials') ||
+      errMsg.includes('email not confirmed') ||
+      (errStatus === 400 && !errMsg.includes('timeout') && !errMsg.includes('fetch'));
+
+    if (!isAuthRejection) {
+      console.error('[Login] Erro do Supabase Auth (infra/5xx):', {
+        status: error.status,
+        code: error.code,
+        name: error.name,
+        message: error.message,
+      });
+      return res.status(503).json({
+        error: 'Serviço de autenticação temporariamente instável. Tente novamente em instantes.',
+      });
+    }
+
     // Mensagem genérica — nunca revelamos se o e-mail existe ou não
     return res.status(401).json({ error: 'E-mail ou senha inválidos.' });
+  }
+
+  if (!data?.user) {
+    console.error('[Login] Supabase Auth retornou sem erro e sem usuário.');
+    return res.status(503).json({
+      error: 'Serviço de autenticação temporariamente instável. Tente novamente em instantes.',
+    });
   }
 
   // Login OK — busca vínculos com clientes
@@ -1438,10 +1480,25 @@ app.post('/api/auth/forgot-password', forgotPasswordLimiter, async (req, res) =>
 // ============================================================
 // API: CONFIG (para Supabase Client-side)
 // ============================================================
+function getPublicSupabaseAnonKey() {
+  const DEFAULT_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdoYXlocHd0aGRibW5wc3B0Y25iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDY3MTI3MTMsImV4cCI6MjA2MjI4ODcxM30.S2eyQXNn222n7eHMAXIzfAub8dBiWYlOSyXGFo1LIpA';
+  if (process.env.SUPABASE_ANON_KEY) return process.env.SUPABASE_ANON_KEY;
+  const candidate = process.env.SUPABASE_KEY || '';
+  try {
+    const parts = candidate.split('.');
+    if (parts.length === 3) {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      if (payload?.role === 'service_role') return DEFAULT_ANON_KEY;
+      return candidate;
+    }
+  } catch (_) {}
+  return DEFAULT_ANON_KEY;
+}
+
 app.get('/api/config', (req, res) => {
   res.json({
     supabaseUrl: process.env.SUPABASE_URL,
-    supabaseKey: process.env.SUPABASE_KEY,
+    supabaseKey: getPublicSupabaseAnonKey(),
     appUrl: process.env.APP_URL || `http://localhost:${PORT}`
   });
 });
